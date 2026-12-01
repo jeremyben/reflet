@@ -33,12 +33,15 @@ export function Send(options?: Send.Options): Send.Decorator
 /**
  * Handle the method's return value with a custom handler.
  *
+ * The handler can delegate sending to the default `send` and `json` functions of its context,
+ * which handle streams and other edge cases like `@Send()` and `@Send({ json: true })` do.
+ *
  * ------
  * @example
  * ```ts
  * class Foo {
- *   ＠Send<string>((data, { res }) => {
- *     res.json({ hello: data })
+ *   ＠Send<string>((data, { json }) => {
+ *     json({ hello: data })
  *   })
  *   ＠Get('/some')
  *   get() {
@@ -80,10 +83,29 @@ export namespace Send {
 	/**
 	 * @public
 	 */
-	export type Handler<T> = (
-		data: Awaited<T>,
-		context: { req: express.Request; res: express.Response; next: express.NextFunction }
-	) => void | Promise<void>
+	export type Handler<T> = (data: Awaited<T>, context: Send.Context) => void | Promise<void>
+
+	/**
+	 * Context of a custom `@Send` handler.
+	 * @public
+	 */
+	export type Context = {
+		req: express.Request
+		res: express.Response
+		next: express.NextFunction
+
+		/**
+		 * Sends a value like `@Send()` does, with express `res.send` method.
+		 * Readable streams are piped to the response, with their errors forwarded to `next`.
+		 */
+		send: (value: unknown) => void
+
+		/**
+		 * Sends a value like `@Send({ json: true })` does, with express `res.json` method.
+		 * Readable streams are piped to the response, with their errors forwarded to `next`.
+		 */
+		json: (value: unknown) => void
+	}
 
 	/**
 	 * Equivalent to a union of `ClassDecorator` and `MethodDecorator`.
@@ -165,6 +187,26 @@ export function extractSendHandler(
 		: undefined
 
 	return appSendHandler
+}
+
+/**
+ * Context passed to `@Send` handlers, with the default send functions.
+ * @internal
+ */
+export function createSendContext(
+	req: express.Request,
+	res: express.Response,
+	next: express.NextFunction
+): Send.Context {
+	const base = { req, res, next }
+
+	return {
+		req,
+		res,
+		next,
+		send: (value) => handleWithSendMethod(value, base),
+		json: (value) => handleWithJsonMethod(value, base),
+	}
 }
 
 /**

@@ -848,6 +848,8 @@ get() {
 
 ### Custom handler
 
+Take control of the response with a custom handler, which receives the value returned by the method (typed and awaited):
+
 ```ts
 @Send<string>((data, { res }) => {
   if (data === undefined) res.status(404)
@@ -860,6 +862,36 @@ get() {
   return 'Jeremy' 
 }
 ```
+
+#### Default send functions
+
+The handler can delegate sending to the `send` and `json` functions of its context.
+They send the value exactly like `@Send()` and `@Send({ json: true })` would, streams included (piped to the response, with errors forwarded to `next` and the source destroyed if the client disconnects).
+
+```ts
+// Wraps every response, except files and binaries sent as is.
+const envelope: Send.Handler<unknown> = (value, { send, json }) => {
+  if (value instanceof Readable || Buffer.isBuffer(value)) return send(value)
+  json({ data: value })
+}
+
+@Send(envelope)
+class App extends ExpressApplication {}
+```
+
+```ts
+@Send<{ name: string; stream: Readable }>((file, { res, send }) => {
+  res.attachment(file.name)
+  send(file.stream)
+})
+@Get('/:id/download')
+async download(@Param('id') id: string) {
+  const meta = await db.collection('files').findOne({ id })
+  return { name: meta.name, stream: storage.createReadStream(meta.key) }
+}
+```
+
+`send` and `json` follow express [`res.send`](https://expressjs.com/en/4x/api.html#res.send) and [`res.json`](https://expressjs.com/en/4x/api.html#res.json): they only differ for strings, buffers and `null`, sent as is by `send` and as json by `json`.
 
 ### Share and override
 

@@ -101,8 +101,8 @@ class ThingController {
 If your route returns its response value with `@Send` (from `@reflet/express`), prefer transforming it with a custom send handler: it receives the value returned by the method (typed and awaited), and doesn't patch any response method.
 
 ```ts
-@Send<Thing>((thing, { res }) => {
-  res.json({ data: thing })
+@Send<Thing>((thing, { json }) => {
+  json({ data: thing })
 })
 @Get('/things/:id')
 get(@Param('id') id: string) {

@@ -1,6 +1,7 @@
 import * as supertest from 'supertest'
 import * as express from 'express'
 import { createReadStream, readFileSync } from 'fs'
+import { Readable } from 'stream'
 import { register, Controller, Get, Put, Post, Patch, Delete, Res, Param, Send, Route } from '../src'
 import { log } from '../../testing/tools'
 
@@ -268,4 +269,121 @@ test('number is sent as json', async () => {
 	expect(res.status).toBe(200)
 	expect(res.type).toBe('application/json')
 	expect(res.body).toBe(42)
+})
+
+describe('custom handler with default send functions', () => {
+	const envelope: Send.Handler<unknown> = (value, { send, json }) => {
+		if (value instanceof Readable) return send(value)
+		json({ data: value })
+	}
+
+	@Send(envelope)
+	@Controller('/default-functions')
+	class DefaultFunctions {
+		@Get('/object')
+		object() {
+			return { foo: 1 }
+		}
+
+		@Get('/stream')
+		stream() {
+			return createReadStream(__filename)
+		}
+
+		@Send<string>((value, { json }) => json(value))
+		@Get('/json-string')
+		jsonString() {
+			return 'hello'
+		}
+
+		@Send<string>((value, { send }) => send(value))
+		@Get('/send-string')
+		sendString() {
+			return 'hello'
+		}
+
+		@Send<Readable>((stream, { res, send }) => {
+			res.attachment('file.txt')
+			send(stream)
+		})
+		@Get('/attachment')
+		attachment() {
+			return createReadStream(__filename)
+		}
+
+		@Send<Readable>((stream, { json }) => json(stream))
+		@Get('/stream-error')
+		streamError() {
+			return new Readable({
+				read() {
+					this.destroy(Error('stream'))
+				},
+			})
+		}
+
+		@Send<Promise<string>>(async (value, { json }) => {
+			await new Promise((resolve) => setTimeout(resolve, 5))
+			json({ async: value })
+		})
+		@Get('/async')
+		async asyncHandler() {
+			return 'value'
+		}
+
+		@Send<express.Response>((value, { send }) => send(value))
+		@Get('/response-object')
+		responseObject(@Res res: express.Response) {
+			return res
+		}
+	}
+
+	const app = register(express(), [DefaultFunctions])
+	app.use(((err, req, res, next) => {
+		res.status(500).send(err.code || err.message)
+	}) as express.ErrorRequestHandler)
+	const rq = supertest(app)
+	const thisFile = readFileSync(__filename, 'utf8')
+
+	test('wrap values and send streams as is', async () => {
+		const object = await rq.get('/default-functions/object')
+		expect(object.type).toBe('application/json')
+		expect(object.body).toEqual({ data: { foo: 1 } })
+
+		const stream = await rq.get('/default-functions/stream')
+		expect(stream.status).toBe(200)
+		expect(stream.text).toBe(thisFile)
+	})
+
+	test('json and send follow express methods', async () => {
+		const json = await rq.get('/default-functions/json-string')
+		expect(json.type).toBe('application/json')
+		expect(json.text).toBe('"hello"')
+
+		const send = await rq.get('/default-functions/send-string')
+		expect(send.type).toBe('text/html')
+		expect(send.text).toBe('hello')
+	})
+
+	test('stream with headers set by the handler', async () => {
+		const res = await rq.get('/default-functions/attachment')
+		expect(res.header['content-disposition']).toMatch(/^attachment; filename="?file\.txt"?$/)
+		expect(res.text).toBe(thisFile)
+	})
+
+	test('stream error is forwarded to error handlers', async () => {
+		const res = await rq.get('/default-functions/stream-error')
+		expect(res.status).toBe(500)
+		expect(res.text).toBe('stream')
+	})
+
+	test('async handler', async () => {
+		const res = await rq.get('/default-functions/async')
+		expect(res.body).toEqual({ async: 'value' })
+	})
+
+	test('response object is not sent', async () => {
+		const res = await rq.get('/default-functions/response-object')
+		expect(res.status).toBe(500)
+		expect(res.text).toBe('RESPONSE_OBJECT_SENT')
+	})
 })

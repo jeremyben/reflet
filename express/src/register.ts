@@ -9,7 +9,7 @@ import { extractRoutes } from './route-decorators'
 import { extractMiddlewares } from './middleware-decorator'
 import { extractErrorHandlers } from './error-handler-decorator'
 import { extractParamsMappers, extractParamsMiddlewares } from './param-decorators'
-import { extractSendHandler } from './send-decorator'
+import { createSendContext, extractSendHandler } from './send-decorator'
 import { ApplicationMeta, extractApplicationClass } from './application-class'
 import { RefletExpressError } from './reflet-error'
 
@@ -376,12 +376,12 @@ function createHandler(
 		if (isPromise(result)) {
 			// Convert to a native promise, as thenables might not implement `catch` or return themselves from `then`.
 			return Promise.resolve(result)
-				.then((value) => sendHandler(value, { req, res, next }))
+				.then((value) => sendHandler(value, createSendContext(req, res, next)))
 				.catch(nextOnRejection(next))
 		}
 
 		try {
-			const sendResult = sendHandler(result, { req, res, next })
+			const sendResult = sendHandler(result, createSendContext(req, res, next))
 			return isPromise(sendResult) ? Promise.resolve(sendResult).catch(nextOnRejection(next)) : undefined
 		} catch (error) {
 			next(error)
